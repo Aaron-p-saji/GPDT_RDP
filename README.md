@@ -4,6 +4,10 @@ An experimental, portable RDP host for a signed-in Windows 11 Home x64 desktop. 
 
 **Prerelease for trusted LAN testing.** The executable is unsigned. The protocol has been tested with FreeRDP on Linux using a synthetic display. Live capture, input and Microsoft Remote Desktop Connection on Windows still require testing. Avoid sensitive machines. Do not forward the port or allow it on public networks.
 
+## Security roadmap
+
+See the [implementation plan](PLAN.md), [review of the alpha](docs/REVIEW.md), [proposed guest tickets](docs/ACCESS.md), [optional AWS design](docs/AWS.md) and [GitHub work tracker](https://github.com/Aaron-p-saji/GPDT_RDP/issues/1). The current alpha uses reusable guest credentials for the hosting run. Tickets and per-guest roles are planned. AWS approvals are an optional proposal.
+
 ## Connect from another PC
 
 1. On the host, sign in and close any private windows. Check the suggested IP against the LAN adapter in Windows network properties. The default TCP port is 3390.
