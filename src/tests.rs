@@ -85,6 +85,7 @@ async fn loopback() -> Result<()> {
         "nonla",
         "wrong-pin",
         "source",
+        "timeout",
     ] {
         eprintln!("Testing {case}");
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -172,6 +173,9 @@ async fn loopback() -> Result<()> {
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            if case == "timeout" {
+                std::future::pending::<()>().await;
+            }
             assert!(matches!(case, "view" | "control" | "deny"));
             assert!(!d.gate.allows(false));
             assert!(!d.gate.allows(true));
@@ -188,7 +192,7 @@ async fn loopback() -> Result<()> {
             assert!(!d.gate.allows(true));
             std::future::pending::<()>().await;
         };
-        let result = timeout(Duration::from_secs(7), async {
+        let result = timeout(Duration::from_secs(12), async {
             tokio::select! {r=run=>r,_=operator=>unreachable!()}
         })
         .await?;
@@ -207,7 +211,7 @@ async fn loopback() -> Result<()> {
             assert_eq!(count, 0);
             let err = format!("{:?}", result.unwrap_err());
             let pattern = match case {
-                "deny" => "Approval denied",
+                "deny" | "timeout" => "Approval denied",
                 "nonla" => "security protocol mismatch",
                 "password" => "LogonDenied",
                 "source" => "Source denied",
@@ -219,7 +223,7 @@ async fn loopback() -> Result<()> {
         }
         let b = book.lock().unwrap();
         assert_eq!(b.rows[0].phase, Phase::Issued);
-        if matches!(case, "view" | "control" | "deny") {
+        if matches!(case, "view" | "control" | "deny" | "timeout") {
             assert_eq!(b.rows[1].phase, Phase::Closed);
         } else {
             assert_eq!(b.rows[1].phase, Phase::Issued);

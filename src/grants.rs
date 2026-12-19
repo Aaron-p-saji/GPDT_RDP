@@ -11,7 +11,8 @@ use std::{
 use zeroize::Zeroizing;
 pub type Id = u128;
 const ISSUE: Duration = Duration::from_secs(300);
-const APPROVE: Duration = Duration::from_secs(20);
+// FreeRDP 3.15 timed out waiting for activation after about 9 seconds.
+const APPROVE: Duration = Duration::from_secs(8);
 const SESSION: Duration = Duration::from_secs(1800);
 const IDLE: Duration = Duration::from_secs(300);
 const VIEW: Duration = Duration::from_secs(600);
