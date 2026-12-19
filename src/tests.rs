@@ -217,7 +217,7 @@ async fn loopback() -> Result<()> {
                 assert!(err.contains(pattern), "Wrong denial reason");
             }
         }
-        let mut b = book.lock().unwrap();
+        let b = book.lock().unwrap();
         assert_eq!(b.rows[0].phase, Phase::Issued);
         if matches!(case, "view" | "control" | "deny") {
             assert_eq!(b.rows[1].phase, Phase::Closed);

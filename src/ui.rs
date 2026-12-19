@@ -69,6 +69,7 @@ impl App {
         self.book = Shared::default();
         self.pending = None;
         self.shown = None;
+        self.last_rows.clear();
         self.message = "Stopped   /   All tickets cleared".into();
         set(w, 12, "");
         set(w, 5, "");
@@ -172,17 +173,25 @@ impl App {
                 let (tx, events) = channel();
                 let heartbeat = std::sync::Arc::new(std::sync::Mutex::new(Instant::now()));
                 let beat = heartbeat.clone();
-                let thread=thread::Builder::new().stack_size(8*1024*1024).spawn(move||{
- let result=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|rt|rt.block_on(async{
- let unsafe_state=async{
- while desktop::safe_desktop()&&beat.lock().unwrap().elapsed()<Duration::from_secs(3){
- tokio::time::sleep(Duration::from_millis(100)).await;
- }
- };
- tokio::select!{biased; _=cancel=>Ok(()),_=unsafe_state=>anyhow::bail!("Desktop or panel unavailable"), r=host(ip,port,book,tx.clone())=>r}
- }));
- if let Err(e)=result{let _=tx.send(format!("!{e}"));}
- })?;
+                let thread = thread::Builder::new().stack_size(8*1024*1024).spawn(move || {
+                    let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build();
+                    let result=runtime.map_err(anyhow::Error::from).and_then(|rt| {
+                        rt.block_on(async {
+                            let unsafe_state = async {
+                                while desktop::safe_desktop() && beat.lock().unwrap().elapsed() < Duration::from_secs(3) {
+                                    tokio::time::sleep(Duration::from_millis(100)).await;
+                                }
+                            };
+                            tokio::select! {
+                                biased;
+                                _ = cancel => Ok(()),
+                                _ = unsafe_state => anyhow::bail!("Desktop or panel unavailable"),
+                                result = host(ip, port, book, tx.clone()) => result,
+                            }
+                        })
+                    });
+                    if let Err(e)=result { let _ = tx.send(format!("!{e}")); }
+                })?;
                 self.active = Some(Run {
                     stop,
                     events,
@@ -444,7 +453,7 @@ pub fn run() {
                 y,
                 width,
                 28,
-                WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32 | 0,
+                WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                 regular,
             )
         };
@@ -525,7 +534,11 @@ pub fn run() {
         item(
             22,
             "STATIC",
-            "Certificate SHA-256",
+            if std::env::args_os().len() > 1 {
+                "Managed certificate   /   SHA-256"
+            } else {
+                "Lab only   /   Self-signed certificate   /   SHA-256"
+            },
             27,
             448,
             604,
@@ -554,7 +567,10 @@ pub fn run() {
             MessageBoxW(w,wide("Cannot monitor session locks. Please try again after Windows finishes starting.").as_ptr(),wide("GPDT RDP").as_ptr(),MB_ICONERROR);
             return;
         }
-        SetTimer(w, 1, 250, None);
+        if SetTimer(w, 1, 250, None) == 0 {
+            DestroyWindow(w);
+            return;
+        }
         ShowWindow(w, SW_SHOW);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

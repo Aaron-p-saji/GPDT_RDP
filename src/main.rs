@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod access;
 mod grants;
+mod identity;
 use anyhow::{ensure, Result};
 use ipnet::Ipv4Net;
 use ironrdp_server::*;
@@ -32,27 +33,9 @@ struct Identity {
     tls: TlsAcceptor,
     key: Vec<u8>,
     fingerprint: String,
+    expires: std::time::SystemTime,
 }
 impl Identity {
-    fn new(ip: Ipv4Addr) -> Result<Self> {
-        let rcgen::CertifiedKey { cert, signing_key } =
-            rcgen::generate_simple_self_signed(vec![ip.to_string()])?;
-        let fingerprint = format!("{:X}", Sha256::digest(cert.der()));
-        let tls = ServerConfig::builder_with_provider(
-            tokio_rustls::rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.der().clone()],
-            PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
-        )?;
-        Ok(Self {
-            tls: TlsAcceptor::from(std::sync::Arc::new(tls)),
-            key: signing_key.public_key_raw().to_vec(),
-            fingerprint,
-        })
-    }
     fn server(
         &self,
         addr: std::net::SocketAddr,
@@ -101,6 +84,10 @@ async fn serve_peer(
     let _lifetime = Reservation(book.clone(), id);
     ensure!(gate.bind(book, id), "Connection already bound");
     loop {
+        ensure!(
+            std::time::SystemTime::now() < identity.expires,
+            "Certificate expired"
+        );
         let state = book.lock().unwrap().phase(id, Instant::now());
         match state {
             Phase::Pending(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -109,7 +96,7 @@ async fn serve_peer(
         }
     }
     let closed = async {
-        while gate.allows(false) {
+        while gate.allows(false) && std::time::SystemTime::now() < identity.expires {
             tokio::time::sleep(Duration::from_millis(50)).await
         }
     };
@@ -128,11 +115,21 @@ async fn host(ip: Ipv4Addr, port: u16, book: Shared, tx: Sender<String>) -> Resu
     );
     let listener = TcpListener::bind((ip, port)).await?;
     let addr = listener.local_addr()?;
-    let id = Identity::new(ip)?;
+    let id = Identity::configured(ip)?;
     tx.send(format!("#{}", id.fingerprint))?;
     tx.send(format!("Listening on {addr}"))?;
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let accepted = tokio::select! {
+            a = listener.accept() => Some(a?),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => None,
+        };
+        ensure!(
+            std::time::SystemTime::now() < id.expires,
+            "Certificate expired"
+        );
+        let Some((stream, peer)) = accepted else {
+            continue;
+        };
         let std::net::IpAddr::V4(source) = peer.ip() else {
             continue;
         };

@@ -242,6 +242,7 @@ mod tests {
         let now = Instant::now();
         let stale = Shared::default();
         let (_, s) = issue(&stale, now, Role::Control);
+        assert_eq!(stale.lock().unwrap().rows[0].remaining(now), 300);
         assert_eq!(claim(&stale, &s, now + ISSUE), None);
         let b = Shared::default();
         let (id, s) = issue(&b, now, Role::Control);
