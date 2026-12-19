@@ -1,38 +1,43 @@
-# GPDT RDP
+# GPDT RDP for Windows 11 Home
 
-An experimental, portable RDP host for a signed-in Windows 11 Home x64 desktop. Download the ZIP from [Releases](https://github.com/Aaron-p-saji/GPDT_RDP/releases), extract it and run `gpdt-rdp.exe` as a standard user. The portable executable embeds IronRDP. No separate server, viewer, service installation or Windows system-file changes are needed.
+**v0.2.0-alpha.1 · portable x64 prerelease for private LAN testing.** Download the Windows ZIP from [Releases](https://github.com/Aaron-p-saji/GPDT_RDP/releases) and extract it. Run `gpdt-rdp.exe` as a standard user. The host embeds IronRDP. Guests can use Windows Remote Desktop Connection (mstsc). No service installation, Windows patch or cloud account is required.
 
-**Prerelease for trusted LAN testing.** The executable is unsigned. The protocol has been tested with FreeRDP on Linux using a synthetic display. Live capture, input and Microsoft Remote Desktop Connection on Windows still require testing. Avoid sensitive machines. Do not forward the port or allow it on public networks.
+This build shares the **signed-in primary desktop**. View exposes everything visible there. Control lets the guest use your account, including files, apps and the host panel. Give Control only to someone you trust with the entire account. Close sensitive windows and notifications first. Use disposable systems during testing. Never forward the port to the internet or allow it on a Public network.
 
-## Security roadmap
+The binary is unsigned. The Windows executable has been exercised with Wine and FreeRDP. Native Windows 11 Home and mstsc results remain pending. See [test evidence](docs/RESULTS.md) and the [Windows checklist](docs/WINDOWS.md).
 
-See the [implementation plan](PLAN.md), [review of the alpha](docs/REVIEW.md), [proposed guest tickets](docs/ACCESS.md), [optional AWS design](docs/AWS.md) and [GitHub work tracker](https://github.com/Aaron-p-saji/GPDT_RDP/issues/1). The current alpha uses reusable guest credentials for the hosting run. Tickets and per-guest roles are planned. AWS approvals are an optional proposal.
+## Connect
 
-## Connect from another PC
+1. Check the selected LAN IPv4 address against your adapter. The default TCP port is 3390. Limit any Windows Firewall exception to this executable, Private profile, TCP port and intended client IPs. The app does not configure firewall rules or verify the network profile.
+2. Enter a unique guest name (1–20 ASCII letters, digits or underscores) and the **client's** private IPv4. Prefer one address. An aligned /24–/32 CIDR is also accepted. Every address in that range can attempt authentication for this ticket.
+3. Leave **Permit Control** unchecked for View. Click **Issue 5-minute ticket**. Deliver the name and generated password privately over an independently authenticated channel. The next ticket replaces the displayed password. Starting hosting clears it. Avoid the clipboard, screenshots and saved credentials. Lost password? Revoke and issue another.
+4. Add any other guests before starting. Each ticket has its own maximum role. Click **Start hosting**. Check and independently share the displayed server fingerprint. The default self-signed identity changes every run and is for lab use only. For preconfigured client trust see [managed certificates](#managed-certificates).
+5. On the other PC open mstsc and enter the displayed address and port, for example `192.168.1.25:3390`. Choose **Use a different account**, the unqualified guest name and the temporary password. Never supply real Windows credentials. Verify the server identity before trusting it. Cancel unexpected warnings or mismatches. A fingerprint shown only after credentials have been sent cannot protect that exchange.
+6. Check the guest name, peer and role on the host. Within eight seconds choose **Allow View**, **Allow Control** where permitted, or **Deny**. The five-minute ticket deadline still applies. Unanswered requests expire. Approval occurs before desktop streaming. When Control is requested, you can reduce it to View.
+7. Select a ticket and press **Revoke selected** to end it. Other unused tickets stay valid. **Stop all** clears the run and shuts the listener. Restart to issue fresh tickets. Lock, user disconnect, suspend or loss of the panel should also stop hosting. Stop manually before leaving the PC.
 
-1. On the host, sign in and close any private windows. Check the suggested IP against the LAN adapter in Windows network properties. The default TCP port is 3390.
-2. On the client, find its IPv4 address in network properties. On the host enter a guest name such as `sam`, that client's IP and a **new random password** of 14–64 visible ASCII characters with no spaces. Use a separate password for each person. Never enter a real Windows password. Click **Add**. Repeat for additional people.
-3. Leave keyboard and mouse off for viewing. Enabling them gives **every allowed guest full interactive access to your existing signed-in desktop**, including files, apps and the host panel. Only enable this for someone you trust with that account.
-4. Choose **Start hosting**. If Windows Firewall asks, allow access only on your trusted private network. If a rule is needed, limit it to the executable, private profile, chosen TCP port and approved source IPs. The app never edits firewall rules.
-5. On the other Windows PC, press Win+R, type `mstsc` and enter the address shown in the panel, for example `192.168.1.25:3390`. Choose **Use a different account** and enter the guest name and password. Avoid saved or domain credentials. Check the self-signed certificate against the host's SHA-256 fingerprint over a trusted channel. If needed, export the presented certificate in DER format and run `Get-FileHash .\host.cer -Algorithm SHA256`. Cancel if you cannot verify the server. A new identity is created every time hosting starts.
-6. **Stop sharing** ends hosting and clears all guests. Closing the app also stops it. A guest disconnect leaves the host available for another connection. Stop before changing permissions or leaving the machine.
+## Limits
 
-## Access and limitations
+- One connection at a time. A valid authentication consumes the ticket on reservation, even on local denial or a dropped connection. Wrong passwords do not consume it. Reconnection requires a new ticket. A shared secret proves possession only.
+- View ends after ten minutes. Control ends after five minutes without remote input or thirty minutes total. The timer shows the nearest cutoff. Remaining open tickets expire independently. The listener remains on until stopped even when no tickets are left.
+- RAM-only ticket state with OS randomness and best-effort cleanup. Protocol libraries may retain copies in process memory. No disk password database, clipboard redirection, drive sharing, audio, independent Windows logon, secure desktop or elevation support. The host captures up to eight full frames per second at up to 4096 pixels per side.
+- TLS 1.2 or 1.3 and Hybrid CredSSP are required. Domain-qualified names are rejected. Client policies can prohibit this connection. Keep those policies intact. [Microsoft's host edition documentation](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) applies to its built-in Remote Desktop service. Review licensing for your use.
 
-- Only RFC 1918 IPv4 addresses are accepted. Prefer individual addresses. A rule like `192.168.1.0/24` permits the whole subnet to attempt authentication for that guest. Only aligned /24 through /32 networks are accepted. DHCP may change an address.
-- The server checks the TCP peer address and supplies only matching guest credentials to CredSSP. TLS and Network Level Authentication are required. Credentials are held in process memory, with no password database or guaranteed memory erasure. The app handles one connection at a time. An allowed source can occupy the listener.
-- This shares the current primary display, up to 4096 pixels per side, at up to 8 captures per second. Full-frame updates can be expensive. No independent logins, unattended startup, clipboard, audio, file redirection, secure desktop or elevation support. Keep Windows unlocked while using it. The app requests lock and disconnect notifications to stop sharing. Always stop manually before switching users.
-- [Microsoft documents supported Windows host editions](https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access). GPDT does not enable Microsoft's built-in host on Home. Check the Windows license terms that apply to your intended remote use.
+## Managed certificates
 
-## Build and verify
+Optional for administrators with an existing trusted certificate infrastructure. Obtain a valid server-authentication certificate with an IP subject alternative name for the selected private address, the PEM chain (leaf first) and its matching unencrypted DER PKCS#8 key. Keep the source key in protected storage. Use a new private local folder and the same Windows user that will host.
 
-Use current stable Rust (tested with 1.100.1). On x64 Windows with the Rust MSVC toolchain and Visual Studio C++ Build Tools, run `cargo test --locked` and `cargo build --release --locked`. The executable is under `target/release`. The published GNU cross-build uses `cargo build --locked --release --target x86_64-pc-windows-gnu` with MinGW-w64. See THIRD-PARTY.txt for dependencies.
+```powershell
+.\tools\PrepareIdentity.ps1 -Chain C:\Private\chain.pem -KeyDer C:\Private\key.der -Destination C:\Private\GPDT1 -Address 192.168.1.25 -Port 3390
+.\gpdt-rdp.exe --managed-dir C:\Private\GPDT1
+```
 
-The optional `cargo test --locked -- --ignored --nocapture` fixture listens only on loopback port 33999 for one client for 20 seconds. It provides a synthetic green display and ignores input. Use the test-only credentials in src/tests.rs. For negative cases set GPDT_EXPECT_DENIAL to `LogonDenied` or `security protocol mismatch` before starting the fixture, then try a wrong password or TLS without NLA respectively.
+The helper uses Windows PowerShell and user-scoped DPAPI. It leaves the original key untouched. Protect that file separately. Use the same IP and port in the app. Share only the generated **Guest.rdp** after verifying its contents. It requires server authentication and disables automatic reconnect and common redirection options. The client must already trust the issuer. No trust roots are installed. Do not proceed on warnings. The host checks key matching, validity dates and IP, while chain trust and server usage checks belong to the client. Failed managed configuration stops startup. Launching without the argument chooses the lab identity. To renew, stop hosting, prepare a new protected folder and restart with the new path. Windows DPAPI and strict mstsc behavior still need native verification.
 
-### Windows acceptance checklist
+## Build and test
 
-- On two Windows PCs, confirm guest sign-in via mstsc, certificate verification, actual primary-screen refresh and view-only input rejection.
-- Repeat with a second guest at another address. Verify wrong-password, unlisted-IP and wrong-guest/IP combinations never show a frame.
-- Enable control in a disposable session. Check typing, clicking, scrolling, high DPI, disconnect with a modifier held and reconnect.
-- Verify Stop, app exit, lock and user switching terminate sharing. Confirm the port closes and old credentials no longer work after restarting.
+Use current stable Rust with Windows x64 build tools. Run `cargo test --locked` and `cargo build --release --locked`. The GNU cross-build uses MinGW-w64 and `cargo build --release --locked --target x86_64-pc-windows-gnu`. See THIRD-PARTY.txt for dependencies.
+
+The optional integration suite runs on Linux with xfreerdp3, an isolated X display and a loopback socket. Set FREERDP to the executable path if needed. Run `cargo test --locked -- --include-ignored`. The fixture creates temporary secrets, supplies them through stdin, checks the certificate pin and uses synthetic pixels. No real Windows credentials are needed.
+
+[Roadmap](PLAN.md) · [Original review](docs/REVIEW.md) · [Access design](docs/ACCESS.md) · [Optional AWS design](docs/AWS.md) · [Issue tracker](https://github.com/Aaron-p-saji/GPDT_RDP/issues/1)

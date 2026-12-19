@@ -1,5 +1,7 @@
 # Proposed LAN ticket and desktop controls
 
+> This is the original design. See [runtime limits](../README.md#limits) and [current evidence](RESULTS.md). This prerelease uses an eight-second approval window and ends View sessions after ten minutes.
+
 [Plan](../PLAN.md) · [Current implementation](REVIEW.md) · [Optional AWS extension](AWS.md)
 
 **Design for the next release.** Preserve one signed-in primary desktop, one active connection, a standard Windows process and a stock Remote Desktop Connection client. No system patches, service, port forwarding, new Windows accounts or custom client plug-in. A ticket is a host-side permission record. The client still enters an ordinary temporary guest name and password. This does not require a custom RDP authentication field or a Kerberos ticket.

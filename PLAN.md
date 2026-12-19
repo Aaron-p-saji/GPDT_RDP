@@ -1,5 +1,7 @@
 # GPDT RDP security implementation plan
 
+> **Implementation update** · v0.2.0-alpha.1 implements the initial LAN ticket, role, consent and certificate paths. See [current test results](docs/RESULTS.md). Native acceptance remains open. The estimates below describe the original scope.
+
 **14 December 2026 · proposed work** · [GitHub tracker #1](https://github.com/Aaron-p-saji/GPDT_RDP/issues/1)
 
 Keep the direct mstsc connection and finish the LAN host first. **The next milestone is a verified Windows session where one guest can view, another can control, and the operator can revoke either without restarting the host.** No AWS dependency is needed for that milestone.
@@ -15,7 +17,7 @@ Keep the direct mstsc connection and finish the LAN host first. **The next miles
 1. **Keep the current session model.** The app shares a logged-in desktop. Windows Home has no built-in RDP host. Separate interactive accounts, unattended logon and elevation remain outside scope. A stable release requires a review of applicable licensing and supported Windows editions.
 2. **Authorize each session.** A host-side ticket ties a temporary credential to a maximum role, peer, lifetime and one connection. A matching address alone never grants a role. A guest disconnect consumes the ticket. View is the default. Grant Control only to someone trusted with the full account.
 3. **Keep the network private.** No public RDP endpoints, protocol downgrades or surprise firewall changes. Optional AWS coordination uses outbound HTTPS and a browser. Screen data and RDP credentials stay off the service.
-4. **Separate evidence from plans.** The alpha already has IP filtering, Hybrid security, GDI capture and optional input. The ticket lifecycle, per-guest roles, centralized approval and the tests below remain open. No cloud resources are required to evaluate this design.
+4. **Separate evidence from plans.** The original v0.1 alpha already has IP filtering, Hybrid security, GDI capture and optional input. The following phases describe the initial plan. See the linked issues for remaining work. No cloud resources are required to evaluate this design.
 
 ## Delivery order
 
