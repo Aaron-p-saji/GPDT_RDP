@@ -231,3 +231,83 @@ async fn loopback() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn negotiated_tls_versions() -> Result<()> {
+    use tokio_rustls::{
+        rustls::{
+            self, pki_types::ServerName, version, ClientConfig, ProtocolVersion, RootCertStore,
+        },
+        TlsConnector,
+    };
+    let ip = Ipv4Addr::LOCALHOST;
+    let rcgen::CertifiedKey { cert, signing_key } =
+        rcgen::generate_simple_self_signed(vec![ip.to_string()])?;
+    let server = Identity::from_chain(
+        ip,
+        vec![cert.der().clone()],
+        signing_key.serialize_der(),
+        std::time::SystemTime::now(),
+    )?;
+    for (versions, expected) in [
+        (vec![&version::TLS12], ProtocolVersion::TLSv1_2),
+        (
+            vec![&version::TLS13, &version::TLS12],
+            ProtocolVersion::TLSv1_3,
+        ),
+    ] {
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.der().clone())?;
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
+        let client = TlsConnector::from(Arc::new(
+            ClientConfig::builder_with_provider(provider.into())
+                .with_protocol_versions(&versions)?
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        ));
+        let (a, b) = tokio::io::duplex(16384);
+        let (tls, peer) = tokio::try_join!(
+            server.tls.accept(a),
+            client.connect(ServerName::IpAddress(ip.into()), b)
+        )?;
+        assert_eq!(tls.get_ref().1.protocol_version(), Some(expected));
+        assert_eq!(peer.get_ref().1.protocol_version(), Some(expected));
+    }
+    Ok(())
+}
+
+#[test]
+fn stale_credentials_and_reactivation() -> Result<()> {
+    let ip = Ipv4Addr::new(10, 0, 0, 5);
+    let book = Shared::default();
+    let mut b = book.lock().unwrap();
+    let now = Instant::now();
+    b.issue(Rule::parse("viewer", "10.0.0.0/24", Role::View)?, now)?;
+    b.issue(Rule::parse("helper", "10.0.0.5", Role::Control)?, now)?;
+    let creds = b.candidates(ip, now);
+    let principal = |i: usize| {
+        access::Principal::checked(&creds[i].username, None, &creds[i].password).unwrap()
+    };
+    let revoked = b.rows[1].id;
+    b.revoke(revoked);
+    assert!(b.reserve(principal(1), ip, now).is_none());
+    let id = b.reserve(principal(0), ip, now).unwrap();
+    let gate = Gate::default();
+    assert!(gate.bind(&book, id));
+    assert!(b.approve(id, Role::View, now));
+    drop(b);
+    // A reactivated display clones the same gate. A reconnect gets a fresh one.
+    let reactivated = gate.clone();
+    assert!(reactivated.allows(false));
+    assert!(!reactivated.allows(true));
+    book.lock().unwrap().revoke(id);
+    assert!(!reactivated.allows(false));
+    assert!(!Gate::default().allows(false));
+    assert!(book
+        .lock()
+        .unwrap()
+        .reserve(principal(0), ip, now)
+        .is_none());
+    Ok(())
+}
