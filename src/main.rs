@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod access;
+mod grants;
 use anyhow::{ensure, Result};
 use ipnet::Ipv4Net;
 use ironrdp_server::*;
