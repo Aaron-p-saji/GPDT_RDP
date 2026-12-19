@@ -37,7 +37,7 @@ impl RdpServerDisplay for Screen {
         &mut self,
         _: DisplayContext,
     ) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
-        if !self.gate.allows(false) || !safe_desktop() {
+        if !(self.gate.pending() || self.gate.allows(false)) || !safe_desktop() {
             return Err(ServerError::reason("display", "Access ended"));
         }
         Ok(Box::new(Frames {
@@ -115,6 +115,9 @@ impl RdpServerDisplayUpdates for Frames {
             .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             self.tick.tick().await;
+            if !self.gate.wait_for_display().await {
+                return Ok(None);
+            }
             if !self.gate.allows(false) || !safe_desktop() {
                 return Ok(None);
             }

@@ -1,6 +1,6 @@
 [package]
 name="gpdt-rdp"
-version="0.2.0-alpha.1"
+version="0.2.0-alpha.2"
 edition="2021"
 [dependencies]
 ironrdp-server={version="=0.14.0",default-features=false,features=["rustls-ring"]}

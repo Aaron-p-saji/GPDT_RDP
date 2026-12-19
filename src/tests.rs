@@ -47,7 +47,9 @@ impl RdpServerDisplay for Dummy {
         &mut self,
         _: DisplayContext,
     ) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
-        assert!(self.gate.allows(false));
+        if !(self.gate.pending() || self.gate.allows(false)) {
+            return Err(ServerError::reason("display", "Access ended"));
+        }
         Ok(Box::new(self.clone()))
     }
 }
@@ -55,7 +57,7 @@ impl RdpServerDisplay for Dummy {
 impl RdpServerDisplayUpdates for Dummy {
     async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if !self.gate.allows(false) {
+        if !self.gate.wait_for_display().await {
             return Ok(None);
         }
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -78,6 +80,10 @@ async fn loopback() -> Result<()> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
     for case in [
+        "local-prefix",
+        "dot-prefix",
+        "ip-prefix",
+        "other-domain",
         "view",
         "control",
         "deny",
@@ -128,6 +134,13 @@ async fn loopback() -> Result<()> {
                     "/log-level:ERROR",
                     "-auto-reconnect",
                 ])
+                .args(match case {
+                    "local-prefix" => Some("/d:GPDT"),
+                    "dot-prefix" => Some("/d:."),
+                    "ip-prefix" => Some("/d:127.0.0.1"),
+                    "other-domain" => Some("/d:EXTERNAL"),
+                    _ => None,
+                })
                 .arg(format!("/cert:fingerprint:sha256:{pin}"))
                 .arg(if case == "nonla" {
                     "/sec:tls"
@@ -173,10 +186,17 @@ async fn loopback() -> Result<()> {
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            if case == "local-prefix" {
+                // Longer than the previous client activation timeout.
+                tokio::time::sleep(Duration::from_secs(11)).await;
+            }
             if case == "timeout" {
                 std::future::pending::<()>().await;
             }
-            assert!(matches!(case, "view" | "control" | "deny"));
+            assert!(matches!(
+                case,
+                "local-prefix" | "dot-prefix" | "ip-prefix" | "view" | "control" | "deny"
+            ));
             assert!(!d.gate.allows(false));
             assert!(!d.gate.allows(true));
             assert_eq!(d.calls.load(Ordering::SeqCst), 0);
@@ -192,7 +212,7 @@ async fn loopback() -> Result<()> {
             assert!(!d.gate.allows(true));
             std::future::pending::<()>().await;
         };
-        let result = timeout(Duration::from_secs(12), async {
+        let result = timeout(Duration::from_secs(36), async {
             tokio::select! {r=run=>r,_=operator=>unreachable!()}
         })
         .await?;
@@ -204,26 +224,36 @@ async fn loopback() -> Result<()> {
             let _ = child.kill().await;
         }
         let count = d.calls.load(Ordering::SeqCst);
-        if matches!(case, "view" | "control") {
+        if matches!(
+            case,
+            "local-prefix" | "dot-prefix" | "ip-prefix" | "view" | "control"
+        ) {
             result?;
             assert!(count >= 3);
         } else {
             assert_eq!(count, 0);
-            let err = format!("{:?}", result.unwrap_err());
-            let pattern = match case {
-                "deny" | "timeout" => "Approval denied",
-                "nonla" => "security protocol mismatch",
-                "password" => "LogonDenied",
-                "source" => "Source denied",
-                _ => "",
+            let err = result.unwrap_err();
+            let expected = match case {
+                "deny" | "timeout" => LoginProblem::Consent,
+                "source" => LoginProblem::Peer,
+                "other-domain" => LoginProblem::Identity,
+                "password" | "nonla" | "wrong-pin" => LoginProblem::Handshake,
+                _ => unreachable!(),
             };
-            if case != "wrong-pin" {
-                assert!(err.contains(pattern), "Wrong denial reason");
+            assert_eq!(err.downcast_ref::<LoginProblem>(), Some(&expected));
+            if case == "password" {
+                assert!(format!("{err:?}").contains("LogonDenied"));
+            }
+            if case == "nonla" {
+                assert!(format!("{err:?}").contains("security protocol mismatch"));
             }
         }
         let b = book.lock().unwrap();
         assert_eq!(b.rows[0].phase, Phase::Issued);
-        if matches!(case, "view" | "control" | "deny" | "timeout") {
+        if matches!(
+            case,
+            "local-prefix" | "dot-prefix" | "ip-prefix" | "view" | "control" | "deny" | "timeout"
+        ) {
             assert_eq!(b.rows[1].phase, Phase::Closed);
         } else {
             assert_eq!(b.rows[1].phase, Phase::Issued);

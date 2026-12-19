@@ -1,6 +1,6 @@
 # Proposed LAN ticket and desktop controls
 
-> This is the original design. See [runtime limits](../README.md#limits) and [current evidence](RESULTS.md). This prerelease uses an eight-second approval window and ends View sessions after ten minutes.
+> This is the original design. See [runtime limits](../README.md#limits) and [current evidence](RESULTS.md). This prerelease uses a 30-second approval window and ends View sessions after ten minutes.
 
 [Plan](../PLAN.md) · [Current implementation](REVIEW.md) · [Optional AWS extension](AWS.md)
 

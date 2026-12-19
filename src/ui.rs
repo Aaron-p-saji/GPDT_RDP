@@ -138,6 +138,7 @@ impl App {
                 };
                 let rule = Rule::parse(get(w, 3).trim(), get(w, 4).trim(), role)?;
                 let mut b = self.book.lock().unwrap();
+                let login = format!(r"GPDT\{}", rule.name);
                 let secret = b.issue(rule, Instant::now())?;
                 self.shown = b.rows.last().map(|t| t.id);
                 let words = zeroize::Zeroizing::new(wide(secret.expose_secret()));
@@ -146,8 +147,7 @@ impl App {
                 set(w, 4, "");
                 SendDlgItemMessageW(w, 9, BM_SETCHECK, 0, 0);
                 self.message =
-                    "Share the latest password privately before issuing another or starting."
-                        .into();
+                    format!("Sign in as {login}   /   Share the password privately before Start.");
             }
             10 => {
                 let ip = get(w, 1).trim().parse::<Ipv4Addr>()?;
@@ -240,7 +240,7 @@ impl App {
         }
         let mut status = self.message.clone();
         let mut control = false;
-        self.pending = None;
+        let previous = self.pending.take();
         let selected = reading(w);
         let top = SendDlgItemMessageW(w, 7, LB_GETTOPINDEX, 0, 0);
         let list = GetDlgItem(w, 7);
@@ -268,7 +268,7 @@ impl App {
                 Phase::Closed => "Closed".into(),
             };
             rows.push(format!(
-                "  {name}    /    {}    /    {:?}    /    {state}",
+                r"  GPDT\{name}   /   {}   /   {:?}   /   {state}",
                 t.rule.net, t.rule.role
             ));
         }
@@ -286,6 +286,18 @@ impl App {
             SendMessageW(list, WM_SETREDRAW, 1, 0);
             InvalidateRect(list, null_mut(), 1);
             self.last_rows = rows;
+        }
+        if self.pending.is_some() && previous != self.pending {
+            if IsIconic(w) != 0 {
+                ShowWindow(w, SW_SHOWNOACTIVATE);
+            }
+            FlashWindowEx(&FLASHWINFO {
+                cbSize: std::mem::size_of::<FLASHWINFO>() as _,
+                hwnd: w,
+                dwFlags: FLASHW_TRAY,
+                uCount: 5,
+                dwTimeout: 0,
+            });
         }
         enabled(w, 13, self.pending.is_some());
         enabled(w, 14, control);
@@ -486,7 +498,7 @@ pub fn run() {
             regular,
         );
         label("Guest name", 27, 166, 163);
-        label("Client IP or CIDR", 206, 166, 208);
+        label("Client IP or CIDR (guest PC)", 206, 166, 208);
         edit(3, "", 27, 189, 165);
         edit(4, "", 206, 189, 223);
         item(

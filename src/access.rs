@@ -43,20 +43,33 @@ pub(crate) struct Principal<'a> {
     password: &'a str,
 }
 impl<'a> Principal<'a> {
-    // PendingSession exposes only CredSSP-delegated identities, never ClientInfo.
-    pub fn from_nla(pending: &'a PendingSession) -> Option<Self> {
+    // PendingSession exposes CredSSP-delegated credentials, never ClientInfo.
+    pub fn from_nla(pending: &'a PendingSession, aliases: &[String]) -> Option<Self> {
         let id = pending.captured_identity()?;
-        Self::checked(
-            id.username.account_name(),
-            (id.username.inner() != id.username.account_name()).then_some("qualified"),
-            id.password.expose_secret(),
-        )
+        let p = Self::local(id.username.inner(), aliases, id.password.expose_secret())?;
+        // The SSPI parser and our local alias policy must agree on the account part.
+        (p.name == id.username.account_name()).then_some(p)
     }
-    pub(super) fn checked(name: &'a str, domain: Option<&str>, password: &'a str) -> Option<Self> {
-        if domain.is_some_and(|d| !d.is_empty()) || name.is_empty() || password.is_empty() {
+    fn local(raw: &'a str, aliases: &[String], password: &'a str) -> Option<Self> {
+        let name = match raw.split_once('\\') {
+            Some((prefix, name)) if aliases.iter().any(|a| a.eq_ignore_ascii_case(prefix)) => name,
+            Some(_) => return None,
+            None => raw,
+        };
+        if !(1..=20).contains(&name.len())
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || password.is_empty()
+        {
             return None;
         }
         Some(Self { name, password })
+    }
+    #[cfg(test)]
+    pub(super) fn checked(name: &'a str, domain: Option<&str>, password: &'a str) -> Option<Self> {
+        if domain.is_some() {
+            return None;
+        }
+        Self::local(name, &[], password)
     }
     pub fn select<'b, T>(
         &self,
@@ -77,9 +90,67 @@ impl<'a> Principal<'a> {
         .then_some(out)
     }
 }
+// Windows clients may send a qualified name during Negotiate. Offer the
+// same IP-filtered guest secret for each explicit local spelling at NLA, and
+// use this identical allowlist again after delegation. Never strip arbitrary domains.
+pub fn aliases(host: Ipv4Addr) -> Vec<String> {
+    let mut names = vec!["GPDT".to_owned(), ".".to_owned(), host.to_string()];
+    if let Ok(name) = std::env::var("COMPUTERNAME") {
+        if (1..=15).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !names.iter().any(|a| a.eq_ignore_ascii_case(&name))
+            && !["MicrosoftAccount", "AzureAD"]
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(&name))
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+pub fn with_aliases(mut users: Vec<Credentials>, aliases: &[String]) -> Vec<Credentials> {
+    let count = users.len();
+    for domain in aliases {
+        for i in 0..count {
+            users.push(Credentials {
+                username: users[i].username.clone(),
+                password: users[i].password.clone(),
+                domain: Some(domain.clone()),
+            });
+        }
+    }
+    users
+}
 #[cfg(test)]
 mod checks {
     use super::*;
+    #[test]
+    fn local_aliases_only() {
+        let names = aliases("192.168.1.42".parse().unwrap());
+        for name in [
+            r"GPDT\sam",
+            r"gpdt\Sam",
+            r".\sam",
+            r"192.168.1.42\sam",
+            "sam",
+        ] {
+            assert!(Principal::local(name, &names, "fixture")
+                .unwrap()
+                .name
+                .eq_ignore_ascii_case("sam"));
+        }
+        for name in [
+            r"DOMAIN.EXAMPLE\sam",
+            r"GPDT\DOMAIN\sam",
+            r"192.168.1.99\sam",
+            r"\sam",
+            "sam@example.com",
+            r"MicrosoftAccount\sam",
+            r"AzureAD\sam",
+        ] {
+            assert!(Principal::local(name, &names, "fixture").is_none());
+        }
+    }
     #[test]
     fn same_ip_mixed_roles() {
         let rules = [

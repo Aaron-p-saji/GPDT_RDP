@@ -1,3 +1,14 @@
+# v0.2.0-alpha.2 sign-in verification
+
+**Windows x64 prerelease for isolated LAN testing.** Executable SHA-256 `d23153f9c63ace829c17aeb6330d139cdaa8757babc2d77a88a9abe6f01d8b9c`. This section supersedes the earlier release evidence below.
+
+- Reproduced a valid ticket being rejected after successful NLA when the client supplied the GPDT prefix on the previous version. The host used to reject every qualified guest identity. In this build the server offers and validates explicit local aliases for the same guest and checks the ticket password, source and role as before.
+- All 11 Linux tests passed, including the FreeRDP integration test with bare, GPDT, dot and host IP prefixes, rejection of another domain, delayed approval, denial, timeout, incorrect credentials and certificate mismatch. Windows-target Clippy passed with warnings denied. Ten Windows-target unit tests passed under Wine. The Linux-only FreeRDP fixture was skipped in that Windows test binary.
+- The actual executable was tested using Wine with a FreeRDP client and a GPDT-qualified guest. The client stayed connected through a 12-second delay before approval. The client display was blank during the wait, showed the test desktop after local approval and disconnected on revocation. The host now allows up to 30 seconds within the ticket lifetime. No user desktop frames or input are authorized while pending.
+- A generic denial code cannot establish that the observed Windows issue had this exact cause. Native Windows 11 Home and mstsc, Windows client credential policies, DPAPI and session notifications still need validation. See [Windows acceptance](WINDOWS.md).
+
+---
+
 # v0.2.0-alpha.1 validation
 
 **Experimental and unsigned.** The build and test host runs Linux. Wine 10.0 ran the Windows executable on a disposable virtual display. FreeRDP 3.15.0 ran on a second virtual display on the same computer. No Windows 11 Home PC or Microsoft mstsc instance was available. These results support a private LAN lab trial only.

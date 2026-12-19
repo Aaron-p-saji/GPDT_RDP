@@ -1,6 +1,6 @@
 # GPDT RDP for Windows 11 Home
 
-**v0.2.0-alpha.1 · portable x64 prerelease for private LAN testing.** Download the Windows ZIP from [Releases](https://github.com/Aaron-p-saji/GPDT_RDP/releases) and extract it. Run `gpdt-rdp.exe` as a standard user. The host embeds IronRDP. Guests can use Windows Remote Desktop Connection (mstsc). No service installation, Windows patch or cloud account is required.
+**v0.2.0-alpha.2 · portable x64 prerelease for private LAN testing.** Download the Windows ZIP from [Releases](https://github.com/Aaron-p-saji/GPDT_RDP/releases) and extract it. Run `gpdt-rdp.exe` as a standard user. The host embeds IronRDP. Guests can use Windows Remote Desktop Connection (mstsc). No service installation, Windows patch or cloud account is required.
 
 This build shares the **signed-in primary desktop**. View exposes everything visible there. Control lets the guest use your account, including files, apps and the host panel. Give Control only to someone you trust with the entire account. Close sensitive windows and notifications first. Use disposable systems during testing. Never forward the port to the internet or allow it on a Public network.
 
@@ -12,16 +12,31 @@ The binary is unsigned. The Windows executable has been exercised with Wine and 
 2. Enter a unique guest name (1–20 ASCII letters, digits or underscores) and the **client's** private IPv4. Prefer one address. An aligned /24–/32 CIDR is also accepted. Every address in that range can attempt authentication for this ticket.
 3. Leave **Permit Control** unchecked for View. Click **Issue 5-minute ticket**. Deliver the name and generated password privately over an independently authenticated channel. The next ticket replaces the displayed password. Starting hosting clears it. Avoid the clipboard, screenshots and saved credentials. Lost password? Revoke and issue another.
 4. Add any other guests before starting. Each ticket has its own maximum role. Click **Start hosting**. Check and independently share the displayed server fingerprint. The default self-signed identity changes every run and is for lab use only. For preconfigured client trust see [managed certificates](#managed-certificates).
-5. On the other PC open mstsc and enter the displayed address and port, for example `192.168.1.25:3390`. Choose **Use a different account**, the unqualified guest name and the temporary password. Never supply real Windows credentials. Verify the server identity before trusting it. Cancel unexpected warnings or mismatches. A fingerprint shown only after credentials have been sent cannot protect that exchange.
-6. Check the guest name, peer and role on the host. Within eight seconds choose **Allow View**, **Allow Control** where permitted, or **Deny**. The five-minute ticket deadline still applies. Unanswered requests expire. Approval occurs before desktop streaming. When Control is requested, you can reduce it to View.
+5. On the other PC open mstsc and enter the displayed address and port, for example `192.168.1.25:3390`. Choose **More choices → Use a different account**. Enter the exact sign-in name shown on the ticket, for example `GPDT\sam` for a guest named `sam`, and the generated password. Never supply real Windows credentials. Verify the server identity before trusting it. Cancel unexpected warnings or mismatches. A fingerprint shown only after credentials have been sent cannot protect that exchange.
+6. Check the guest name, peer and role on the host. Within 30 seconds choose **Allow View**, **Allow Control** where permitted, or **Deny**. The five-minute ticket deadline still applies. Unanswered requests expire. The client may show a blank window while approval is pending. Desktop capture and input remain blocked until approval. When Control is requested, you can reduce it to View.
 7. Select a ticket and press **Revoke selected** to end it. Other unused tickets stay valid. **Stop all** clears the run and shuts the listener. Restart to issue fresh tickets. Lock, user disconnect, suspend or loss of the panel should also stop hosting. Stop manually before leaving the PC.
+
+## If Windows cannot connect
+
+Start with a fresh ticket on the host. From the client, use `mstsc /prompt /v:192.168.1.25:3390` with the actual host IP and port. Choose a different account if Windows offers a saved identity. Check that the ticket uses the address of the connecting PC. Keep the panel visible on the host during login. A certificate prompt confirms a server responded. It does not prove ticket acceptance. Verify the identity independently.
+
+| Host message | What to check |
+|---|---|
+| IP blocked | Use the client address observed by the host for the intended device. Do not broaden the subnet just to connect. |
+| No unused ticket | Stop and issue a new ticket. Every approved, declined, timed-out or abandoned reservation consumes its password. |
+| TLS/NLA failed | Verify the server certificate, choose the guest sign-in name shown in the panel and enter the generated password. Check client policy without disabling NLA. |
+| Use GPDT\name | Select a different account. An unrelated Windows domain or email identity is unsupported. |
+| Awaiting approval | Choose Allow View or the permitted Control option on the host before the countdown ends. |
+| Client left or desktop failed | Note the exact message, whether approval appeared and the two codes under See details. Share no passwords or screenshots containing credentials. |
+
+Windows error 0x904 with extended code 0x7 indicates a denied connection. It does not identify which check failed. Use the host message to narrow it down.
 
 ## Limits
 
 - One connection at a time. A valid authentication consumes the ticket on reservation, even on local denial or a dropped connection. Wrong passwords do not consume it. Reconnection requires a new ticket. A shared secret proves possession only.
 - View ends after ten minutes. Control ends after five minutes without remote input or thirty minutes total. The timer shows the nearest cutoff. Remaining open tickets expire independently. The listener remains on until stopped even when no tickets are left.
 - RAM-only ticket state with OS randomness and best-effort cleanup. Protocol libraries may retain copies in process memory. No disk password database, clipboard redirection, drive sharing, audio, independent Windows logon, secure desktop or elevation support. The host captures up to eight full frames per second at up to 4096 pixels per side.
-- TLS 1.2 or 1.3 and Hybrid CredSSP are required. Domain-qualified names are rejected. Client policies can prohibit this connection. Keep those policies intact. [Microsoft's host edition documentation](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) applies to its built-in Remote Desktop service. Review licensing for your use.
+- TLS 1.2 or 1.3 and Hybrid CredSSP are required. The ticket name can be bare or prefixed with `GPDT\`, `.\`, the listening IPv4 address or the host computer name. Work domain names and account email addresses are unsupported. Client policies can prohibit this connection. Keep those policies intact. [Microsoft's host edition documentation](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) applies to its built-in Remote Desktop service. Review licensing for your use.
 
 ## Managed certificates
 

@@ -11,8 +11,8 @@ use std::{
 use zeroize::Zeroizing;
 pub type Id = u128;
 const ISSUE: Duration = Duration::from_secs(300);
-// FreeRDP 3.15 timed out waiting for activation after about 9 seconds.
-const APPROVE: Duration = Duration::from_secs(8);
+// Protocol activation can finish while the operator reviews the request.
+const APPROVE: Duration = Duration::from_secs(30);
 const SESSION: Duration = Duration::from_secs(1800);
 const IDLE: Duration = Duration::from_secs(300);
 const VIEW: Duration = Duration::from_secs(600);
@@ -162,6 +162,20 @@ pub struct Gate(Arc<OnceLock<(Shared, Id)>>);
 impl Gate {
     pub fn bind(&self, book: &Shared, id: Id) -> bool {
         self.0.set((book.clone(), id)).is_ok()
+    }
+    pub fn pending(&self) -> bool {
+        let Some((book, id)) = self.0.get() else {
+            return false;
+        };
+        let Ok(mut b) = book.lock() else { return false };
+        matches!(b.phase(*id, Instant::now()), Phase::Pending(_))
+    }
+    // Keep the RDP channel responsive while neither capturing nor publishing a frame.
+    pub async fn wait_for_display(&self) -> bool {
+        while self.pending() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.allows(false)
     }
     pub fn allows(&self, input: bool) -> bool {
         let Some((book, id)) = self.0.get() else {
