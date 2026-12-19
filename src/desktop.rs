@@ -7,14 +7,13 @@ use windows_sys::Win32::{
 
 pub struct Screen {
     size: DesktopSize,
-    tx: Sender<String>,
-    source: Ipv4Addr,
+    gate: Gate,
 }
 fn dimensions() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 impl Screen {
-    pub fn new(tx: Sender<String>, source: Ipv4Addr) -> Result<Self> {
+    pub fn new(gate: Gate) -> Result<Self> {
         let (w, h) = dimensions();
         ensure!(
             (320..=4096).contains(&w) && (200..=4096).contains(&h),
@@ -25,8 +24,7 @@ impl Screen {
                 width: w as _,
                 height: h as _,
             },
-            tx,
-            source,
+            gate,
         })
     }
 }
@@ -39,10 +37,11 @@ impl RdpServerDisplay for Screen {
         &mut self,
         _: DisplayContext,
     ) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
-        let _ = self
-            .tx
-            .send(format!("Sharing primary screen with {}", self.source));
+        if !self.gate.allows(false) || !safe_desktop() {
+            return Err(ServerError::reason("display", "Access ended"));
+        }
         Ok(Box::new(Frames {
+            gate: self.gate.clone(),
             size: self.size,
             tick: tokio::time::interval(Duration::from_millis(125)),
             last: vec![],
@@ -51,6 +50,7 @@ impl RdpServerDisplay for Screen {
     }
 }
 struct Frames {
+    gate: Gate,
     size: DesktopSize,
     tick: tokio::time::Interval,
     last: Vec<u8>,
@@ -113,6 +113,9 @@ impl RdpServerDisplayUpdates for Frames {
             .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             self.tick.tick().await;
+            if !self.gate.allows(false) || !safe_desktop() {
+                return Ok(None);
+            }
             let pixels = capture(width.into(), height.into()).ok_or_else(|| {
                 ServerError::reason("screen", "Capture failed or resolution changed")
             })?;
@@ -121,6 +124,9 @@ impl RdpServerDisplayUpdates for Frames {
                 continue;
             }
             self.last.clone_from(&pixels);
+            if !self.gate.allows(false) || !safe_desktop() {
+                return Ok(None);
+            }
             return Ok(Some(DisplayUpdate::Bitmap(BitmapUpdate {
                 x: 0,
                 y: 0,
@@ -134,14 +140,14 @@ impl RdpServerDisplayUpdates for Frames {
     }
 }
 pub struct Input {
-    enabled: bool,
+    gate: Gate,
     held: HashSet<(u16, u32)>,
     buttons: HashSet<u32>,
 }
 impl Input {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(gate: Gate) -> Self {
         Self {
-            enabled,
+            gate,
             held: HashSet::new(),
             buttons: HashSet::new(),
         }
@@ -184,6 +190,9 @@ impl Input {
 }
 impl Drop for Input {
     fn drop(&mut self) {
+        if !safe_desktop() {
+            return;
+        }
         for &(k, f) in &self.held {
             Self::key(k, f | KEYEVENTF_KEYUP)
         }
@@ -194,7 +203,7 @@ impl Drop for Input {
 }
 impl RdpServerInputHandler for Input {
     fn keyboard(&mut self, e: KeyboardEvent) {
-        if !self.enabled {
+        if !safe_desktop() || !self.gate.allows(true) {
             return;
         }
         use KeyboardEvent::*;
@@ -215,7 +224,7 @@ impl RdpServerInputHandler for Input {
         Self::key(code, flags | if up { KEYEVENTF_KEYUP } else { 0 })
     }
     fn mouse(&mut self, e: MouseEvent) {
-        if !self.enabled {
+        if !safe_desktop() || !self.gate.allows(true) {
             return;
         }
         match e {
@@ -243,5 +252,22 @@ impl RdpServerInputHandler for Input {
             MouseEvent::VerticalScroll { value } => Self::pointer(MOUSEEVENTF_WHEEL, value.into()),
             _ => {}
         }
+    }
+}
+
+// Fail closed on a secure or inaccessible input desktop, independently of WTS notifications.
+pub fn safe_desktop() -> bool {
+    use windows_sys::Win32::System::StationsAndDesktops::*;
+    unsafe {
+        let h = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if h.is_null() {
+            return false;
+        }
+        let mut name = [0u16; 128];
+        let mut len = 0;
+        let ok =
+            GetUserObjectInformationW(h, UOI_NAME, name.as_mut_ptr().cast(), 256, &mut len) != 0;
+        CloseDesktop(h);
+        ok && name[..8] == [68, 101, 102, 97, 117, 108, 116, 0]
     }
 }

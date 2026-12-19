@@ -48,7 +48,7 @@ impl<'a> Principal<'a> {
         let id = pending.captured_identity()?;
         Self::checked(
             id.username.account_name(),
-            id.username.domain_name(),
+            (id.username.inner() != id.username.account_name()).then_some("qualified"),
             id.password.expose_secret(),
         )
     }

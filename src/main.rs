@@ -8,9 +8,7 @@ use sha2::{Digest, Sha256};
 use std::net::Ipv4Addr;
 #[cfg(windows)]
 use std::sync::mpsc::Sender;
-#[cfg(any(test, windows))]
 use std::time::Duration;
-#[cfg(any(test, windows))]
 use tokio::{net::TcpListener, time::timeout};
 use tokio_rustls::{
     rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig},
@@ -28,51 +26,8 @@ fn main() {
 fn main() {
     println!("GPDT RDP requires Windows. Run cargo test for portable checks.")
 }
-#[derive(Clone)]
-struct Guest {
-    name: String,
-    password: String,
-    net: Ipv4Net,
-}
-impl Guest {
-    fn new(name: &str, password: &str, network: &str) -> Result<Self> {
-        ensure!(
-            (1..=20).contains(&name.len())
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-            "Use 1-20 letters, digits or underscores for the guest name."
-        );
-        ensure!(
-            (14..=64).contains(&password.len()) && password.bytes().all(|b| b.is_ascii_graphic()),
-            "Use 14-64 printable ASCII characters without spaces."
-        );
-        let net = network
-            .parse::<Ipv4Net>()
-            .or_else(|_| network.parse::<Ipv4Addr>().map(Ipv4Net::from))
-            .map_err(|_| {
-                anyhow::anyhow!("Enter a client IPv4 address or a CIDR such as 192.168.1.0/24.")
-            })?;
-        ensure!(
-            net.addr().is_private() && net.prefix_len() >= 24 && net.addr() == net.network(),
-            "Use a private LAN address or an aligned /24 to /32 subnet."
-        );
-        Ok(Self {
-            name: name.to_owned(),
-            password: password.to_owned(),
-            net,
-        })
-    }
-}
-fn allowed(guests: &[Guest], ip: Ipv4Addr) -> Vec<Credentials> {
-    guests
-        .iter()
-        .filter(|g| g.net.contains(&ip))
-        .map(|g| Credentials {
-            username: g.name.clone(),
-            password: g.password.clone(),
-            domain: None,
-        })
-        .collect()
-}
+use grants::{Gate, Phase, Reservation, Shared};
+use std::time::Instant;
 struct Identity {
     tls: TlsAcceptor,
     key: Vec<u8>,
@@ -116,17 +71,60 @@ impl Identity {
         server
     }
 }
-#[cfg(windows)]
-async fn host(
-    ip: Ipv4Addr,
-    port: u16,
-    guests: Vec<Guest>,
-    control: bool,
-    tx: Sender<String>,
+
+// The same authorization path is used by the Windows host and synthetic peer test.
+// Handlers are inert until a valid reservation is approved for this connection.
+async fn serve_peer(
+    stream: tokio::net::TcpStream,
+    peer: Ipv4Addr,
+    identity: &Identity,
+    book: &Shared,
+    gate: Gate,
+    display: impl RdpServerDisplay + 'static,
+    input: impl RdpServerInputHandler + 'static,
 ) -> Result<()> {
+    let users = book.lock().unwrap().candidates(peer, Instant::now());
+    ensure!(!users.is_empty(), "Source denied");
+    let mut server = identity.server(stream.local_addr()?, users, display, input);
+    let pending = timeout(
+        Duration::from_secs(30),
+        server.run_connection_handshake(stream),
+    )
+    .await??;
+    let principal = access::Principal::from_nla(&pending)
+        .ok_or_else(|| anyhow::anyhow!("Missing delegated identity"))?;
+    let id = book
+        .lock()
+        .unwrap()
+        .reserve(principal, peer, Instant::now())
+        .ok_or_else(|| anyhow::anyhow!("Ticket rejected"))?;
+    let _lifetime = Reservation(book.clone(), id);
+    ensure!(gate.bind(book, id), "Connection already bound");
+    loop {
+        let state = book.lock().unwrap().phase(id, Instant::now());
+        match state {
+            Phase::Pending(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            Phase::Active(..) => break,
+            _ => anyhow::bail!("Approval denied or expired"),
+        }
+    }
+    let closed = async {
+        while gate.allows(false) {
+            tokio::time::sleep(Duration::from_millis(50)).await
+        }
+    };
+    tokio::select! {biased;
+    _=closed=>{},
+    result=server.run_connection_session(pending)=>result?,
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn host(ip: Ipv4Addr, port: u16, book: Shared, tx: Sender<String>) -> Result<()> {
     ensure!(
-        ip.is_private() && port >= 1024 && !guests.is_empty(),
-        "Choose a private LAN IP, port 1024-65535 and at least one guest."
+        ip.is_private() && port >= 1024,
+        "Choose a private IP and port 1024–65535."
     );
     let listener = TcpListener::bind((ip, port)).await?;
     let addr = listener.local_addr()?;
@@ -138,31 +136,17 @@ async fn host(
         let std::net::IpAddr::V4(source) = peer.ip() else {
             continue;
         };
-        let users = allowed(&guests, source);
-        if users.is_empty() {
-            drop(stream);
-            continue;
-        }
-        tx.send(format!("Checking connection from {source}"))?;
-        let screen = desktop::Screen::new(tx.clone(), source)?;
-        let mut server = id.server(addr, users, screen, desktop::Input::new(control));
-        match timeout(
-            Duration::from_secs(45),
-            server.run_connection_handshake(stream),
-        )
-        .await
-        {
-            Ok(Ok(session)) => {
-                let _ = server.run_connection_session(session).await;
-                tx.send(format!("Listening on {addr}   |   Session ended or failed"))?;
-            }
-            _ => {
-                tx.send(format!(
-                    "Listening on {addr}   |   Sign-in failed or timed out"
-                ))?;
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        let gate = Gate::default();
+        let screen = desktop::Screen::new(gate.clone())?;
+        let input = desktop::Input::new(gate.clone());
+        let result = serve_peer(stream, source, &id, &book, gate, screen, input).await;
+        let status = if result.is_err() {
+            "Request declined or connection failed"
+        } else {
+            "Session ended"
+        };
+        tx.send(format!("{addr}    /    {status}"))?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
 #[cfg(test)]
